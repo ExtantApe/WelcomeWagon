@@ -57,6 +57,23 @@ For other plugins (no dependency needed; read them by name): `FirstJoinEvent` on
 
 There's no switch that skips a check.
 
+## Works with
+
+**Requires**
+
+Requires nothing else.
+
+**Works with**
+
+None of these are needed for WelcomeWagon to work.
+
+- **Multiverse-Core**: its worlds are loaded before WelcomeWagon looks for the lobby world.
+- **Rewild**: is told to keep the lobby's chunks, once an admin respects WelcomeWagon with `/rewild plugins`.
+
+**Required by**
+
+Nothing requires it.
+
 ## Install
 
 Download the jar from [Releases](https://github.com/ExtantApe/WelcomeWagon/releases), or build it. It needs Paper 26.1 or later and Java 25. Put it in `plugins/` and start the server once. Then:
