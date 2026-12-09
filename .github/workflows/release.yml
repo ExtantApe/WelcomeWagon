@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # K1056 (D454): refuse the tag before anything builds when the README lacks the basics.
       - name: Check the README basics
         run: bash scripts/readme-check.sh
@@ -33,11 +33,11 @@ jobs:
             echo "docs/releases/$GITHUB_REF_NAME.md is missing." >&2
             exit 1
           fi
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew build
       - name: Publish the release
         env:
