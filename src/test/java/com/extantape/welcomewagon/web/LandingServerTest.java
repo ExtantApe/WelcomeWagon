@@ -55,6 +55,8 @@ class LandingServerTest {
     final List<Invite> admitted = new CopyOnWriteArrayList<>();
     final Set<SafeSetup.Part> off = Collections.synchronizedSet(EnumSet.noneOf(SafeSetup.Part.class));
     final Set<UUID> barred = Collections.synchronizedSet(new java.util.HashSet<>());
+    /** Players the server can't answer for, as when the check times out or fails. */
+    final Set<UUID> unanswered = Collections.synchronizedSet(new java.util.HashSet<>());
     InviteStore invites;
     SessionStore sessions;
     SignInLinks links;
@@ -67,7 +69,10 @@ class LandingServerTest {
 
     final Gate gate = new Gate() {
         public CompletableFuture<Boolean> admit(Invite invite) { admitted.add(invite); return CompletableFuture.completedFuture(true); }
-        public CompletableFuture<Boolean> mayHaveSession(UUID uuid) { return CompletableFuture.completedFuture(!barred.contains(uuid)); }
+        public CompletableFuture<Boolean> mayHaveSession(UUID uuid) {
+            if (unanswered.contains(uuid)) return CompletableFuture.failedFuture(new IllegalStateException("the server didn't answer"));
+            return CompletableFuture.completedFuture(!barred.contains(uuid));
+        }
         public boolean allowed(SafeSetup.Part part) { return !off.contains(part); }
     };
 
@@ -747,6 +752,102 @@ class LandingServerTest {
         assertNotEquals(first, second);
         assertTrue(sessions.lookup(first).isEmpty(), "the old session ended");
         assertEquals(1, sessions.count(ALEX));
+    }
+
+    // --- K1165: a session is checked again every time it's used ---
+
+    long sessionFiles() throws Exception { try (Stream<Path> s = Files.list(dir.resolve("data/sessions"))) { return s.count(); } }
+
+    @Test void aPlayerWhoStillMayHaveASessionKeepsUsingIt() throws Exception {
+        var b = new Browser();
+        signInWith(b, links.issue(ALEX, "Alex", Instant.ofEpochMilli(now.get())));
+        assertTrue(b.get("/").body().contains("Welcome, Alex."));
+        assertTrue(b.get("/").body().contains("Welcome, Alex."), "still there on the next visit");
+        assertEquals(1, sessions.count(ALEX));
+    }
+
+    @Test void aPlayerWhoLosesTheRightIsRefusedOnTheNextVisitAndTheSessionFileEnds() throws Exception {
+        var b = new Browser();
+        signInWith(b, links.issue(ALEX, "Alex", Instant.ofEpochMilli(now.get())));
+        String cookie = b.jar.get("welcomewagon_session");
+        assertTrue(b.get("/").body().contains("Welcome, Alex."));
+        barred.add(ALEX); // the permission was taken away, or they were banned or taken off the whitelist
+        var r = b.get("/");
+        assertEquals(200, r.statusCode());
+        assertFalse(r.body().contains("Welcome, Alex."), "no welcome view");
+        assertTrue(sessions.lookup(cookie).isEmpty());
+        assertEquals(0, sessionFiles(), "the file is gone, so other programs reading the folder refuse it too");
+        assertNull(b.jar.get("welcomewagon_session"), "the browser is told to drop the cookie");
+    }
+
+    @Test void aPlayerWhoLosesTheRightCantOpenTheMapEither() throws Exception {
+        startWithPage(20);
+        var b = new Browser();
+        signInWith(b, links.issue(ALEX, "Alex", Instant.ofEpochMilli(now.get())));
+        String csrf = b.csrf("/");
+        barred.add(ALEX);
+        var r = b.post("/map", Map.of("csrf", csrf));
+        assertEquals(403, r.statusCode());
+        assertFalse(r.headers().firstValue("location").orElse("").contains("handoff"));
+        assertEquals(0, sessionFiles());
+    }
+
+    @Test void whenTheServerCantAnswerTheSessionIsRefusedButNotEnded() throws Exception {
+        var b = new Browser();
+        signInWith(b, links.issue(ALEX, "Alex", Instant.ofEpochMilli(now.get())));
+        String cookie = b.jar.get("welcomewagon_session");
+        unanswered.add(ALEX);
+        var r = b.get("/");
+        assertFalse(r.body().contains("Welcome, Alex."), "fails closed: no answer, no welcome");
+        assertFalse(mentionsAddress(r));
+        // A slow tick isn't a lost permission, so the file stays and the next answered visit works again.
+        assertTrue(sessions.lookup(cookie).isPresent());
+        unanswered.clear();
+        assertTrue(b.get("/").body().contains("Welcome, Alex."));
+    }
+
+    @Test void afterARestartARefusedPlayersSessionIsEndedOnFirstUse() throws Exception {
+        var b = new Browser();
+        signInWith(b, links.issue(ALEX, "Alex", Instant.ofEpochMilli(now.get())));
+        String cookie = b.jar.get("welcomewagon_session");
+        start(3, 60, Map.of()); // a new server over the same files, as after a restart
+        assertTrue(b.get("/").body().contains("Welcome, Alex."), "a session survives a restart");
+        barred.add(ALEX);
+        assertFalse(b.get("/").body().contains("Welcome, Alex."));
+        assertTrue(sessions.lookup(cookie).isEmpty());
+    }
+
+    @Test void refusingASessionLogsNoNameUuidOrCookie() throws Exception {
+        var seen = new CopyOnWriteArrayList<String>();
+        var h = new java.util.logging.Handler() {
+            public void publish(java.util.logging.LogRecord r) {
+                seen.add(r.getMessage() + " " + java.util.Arrays.toString(r.getParameters()) + " " + r.getThrown());
+            }
+            public void flush() {}
+            public void close() {}
+        };
+        Logger log = Logger.getLogger("test");
+        log.addHandler(h);
+        try {
+            var b = new Browser();
+            signInWith(b, links.issue(ALEX, "Alex", Instant.ofEpochMilli(now.get())));
+            String cookie = b.jar.get("welcomewagon_session");
+            unanswered.add(ALEX);
+            b.get("/");
+            unanswered.clear();
+            barred.add(ALEX);
+            b.get("/");
+            b.post("/map", Map.of("csrf", b.csrf("/")));
+            assertFalse(seen.isEmpty(), "the refusal is logged, as a count");
+            for (String line : seen) {
+                assertFalse(line.contains("Alex"), line);
+                assertFalse(line.contains(ALEX.toString()), line);
+                assertFalse(line.contains(cookie), line);
+                assertFalse(line.contains(SessionStore.refFor(cookie)), line);
+            }
+        } finally {
+            log.removeHandler(h);
+        }
     }
 
     @Test void signOutEndsTheSessionAndClearsTheCookie() throws Exception {

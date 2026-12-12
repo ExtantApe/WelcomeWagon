@@ -1,5 +1,18 @@
 # Test audit
 
+## 2026-12-11, K1165 (losing the sign-in permission ends sessions)
+
+| Promise | Covered by |
+| --- | --- |
+| A player who still holds `welcomewagon.signin` keeps using their session | `SessionAccessTest.aPlayerWhoStillHoldsThePermissionKeepsTheirSession`, `LandingServerTest.aPlayerWhoStillMayHaveASessionKeepsUsingIt`; bot check |
+| Losing it ends every session of that player, files included, and nobody else's | `losingThePermissionEndsEveryOneOfThatPlayersSessionsAndNobodyElses`, `aPlayerWhoLosesTheRightIsRefusedOnTheNextVisitAndTheSessionFileEnds`, `aPlayerWhoLosesTheRightCantOpenTheMapEither`; bot checks (next visit, 30-second check) |
+| Taken away while offline: ended once it can be read (join) | `aPlayerOfflineWhenThePermissionGoesLosesTheSessionAtTheFirstCheckOnceItCanBeRead`; bot check (Robin joins) |
+| A restart doesn't keep a refused session alive | `sessionsSurviveARestartButARefusedPlayersDoNot`, `afterARestartARefusedPlayersSessionIsEndedOnFirstUse` |
+| Fails closed: a check that throws, gives null, or doesn't answer refuses | `aPermissionCheckThatFailsRefusesAndEndsTheSession`, `noAnswerAtAllIsARefusal`, `aWhitelistOrBanCheckThatFailsAlsoRefuses`, `whenTheServerCantAnswerTheSessionIsRefusedButNotEnded` |
+| No names, uuids, cookies or session refs in the log | `refusingASessionLogsNoNameUuidOrCookie`; bot check on the server log |
+
+**Gaps:** the plugin's Bukkit wiring (join, quit, the 30-second timer, `hasPermission`) has no unit test, since the repo has no Bukkit mock; the bot checks cover it but haven't been run yet. A permission taken away from an offline player who never rejoins is not caught until the session expires; closing it needs LuckPerms' API (open question).
+
 ## 2026-11-24, for 0.7.0 (boxed welcome layout and the banner)
 
 | Promise | Covered by |

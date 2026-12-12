@@ -375,6 +375,31 @@ try {
   check('with the whitelist off, invites and sign-in stop', st.redemption === false && st.signIn === false && st.problems.some(p => /whitelist is off/.test(p)), JSON.stringify(st))
   check('and every session ends', sessionFiles().length === 0, String(sessionFiles().length))
   send('whitelist on')
+  await sleep(1500)
+
+  // K1165: losing welcomewagon.signin ends the player's sessions, with real LuckPerms. Sam is online; Robin is not.
+  {
+    const samWeb = plantSession(offlineUuid('Sam'), 'Sam', 3600)
+    const samLater = plantSession(offlineUuid('Sam'), 'Sam', 3600)
+    const robinWeb = plantSession(offlineUuid('Robin'), 'Robin', 3600)
+    const samBrowser = new Browser(); samBrowser.jar.set('welcomewagon_session', samWeb.cookie)
+    check('a player who still holds the permission uses their session', /Welcome, Sam\./.test((await samBrowser.req('/')).body))
+    await ask('lp user Sam permission set welcomewagon.signin false', 1200)
+    const refused = await samBrowser.req('/')
+    check('after the permission is taken away, the next visit is refused and its file ends',
+      !/Welcome, Sam\./.test(refused.body) && !existsSync(samWeb.file) && !samBrowser.jar.has('welcomewagon_session'))
+    await sleep(33000)
+    check('the 30-second check ends the player\'s other sessions, unused', !existsSync(samLater.file))
+    check('an offline player who still holds it keeps theirs', existsSync(robinWeb.file))
+    // Taken away while Robin is offline: the server can't read it until Robin joins, and then the session ends.
+    await ask('lp user Robin permission set welcomewagon.signin false', 1200)
+    const robin = await bot('Robin'); bots.push(robin)
+    await sleep(500)
+    check('a player whose permission went while offline loses the session on joining', !existsSync(robinWeb.file))
+    const lines = log.filter(l => /browser session/.test(l)).join('\n')
+    check('those log lines name nobody and carry no cookie',
+      !/Sam|Robin/.test(lines) && ![samWeb, samLater, robinWeb].some(s => lines.includes(s.cookie) || lines.includes(path.basename(s.file, '.json'))))
+  }
 
   check('no WelcomeWagon or Sheriff errors in the log', !log.some(l => /(WelcomeWagon|Sheriff)/.test(l) && /(ERROR|Exception|SEVERE)/.test(l)),
     log.filter(l => /(WelcomeWagon|Sheriff)/.test(l) && /(ERROR|Exception|SEVERE)/.test(l)).slice(0, 2).join(' | '))
