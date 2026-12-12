@@ -51,6 +51,8 @@ public final class LandingServer {
     public static final String SESSION_COOKIE = "welcomewagon_session";
     public static final String MAP_AUDIENCE = "map";
     static final Duration MIN_ANSWER = Duration.ofMillis(400);
+    /** How long a page waits for the server to say a session's player may still have it. */
+    static final Duration SESSION_CHECK = Duration.ofSeconds(3);
     private static final int MAX_BODY = 4096;
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9_]{3,16}");
     private static final Set<String> HOP = Set.of("connection", "keep-alive", "proxy-connection", "transfer-encoding", "te",
@@ -352,9 +354,29 @@ public final class LandingServer {
         return f;
     }
 
+    /**
+     * The browser's session, checked against the server on every use (K1165): still whitelisted, not banned, and still
+     * holding the sign-in permission where it can be read. A clear no ends the session and its file. No answer in time
+     * refuses this request only, since a slow tick isn't a lost permission. Nothing personal is logged.
+     */
     private Optional<Session> currentSession(HttpExchange x) throws IOException {
-        Optional<Session> s = sessions.lookup(cookie(x, SESSION_COOKIE));
+        String cookie = cookie(x, SESSION_COOKIE);
+        Optional<Session> s = sessions.lookup(cookie);
         if (s.isEmpty() || !gate.allowed(Part.SIGNIN)) return Optional.empty();
+        Boolean may;
+        try {
+            may = gate.mayHaveSession(s.get().uuid()).get(SESSION_CHECK.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.warning("A browser session couldn't be checked in time, so it was refused this once.");
+            return Optional.empty();
+        }
+        if (!Boolean.TRUE.equals(may)) {
+            sessions.signOut(cookie);
+            x.getResponseHeaders().add("Set-Cookie", SESSION_COOKIE + "=; Path=" + cookiePath + "; Max-Age=0; HttpOnly; Secure; SameSite=Strict");
+            log.info("Ended a browser session whose player may no longer have one.");
+            return Optional.empty();
+        }
         return s;
     }
 

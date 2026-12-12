@@ -15,7 +15,9 @@ import java.util.Optional;
 import com.extantape.welcomewagon.invite.Invite;
 import com.extantape.welcomewagon.invite.InviteStore;
 import com.extantape.welcomewagon.session.ActivityTracker;
+import com.extantape.welcomewagon.session.SessionAccess;
 import com.extantape.welcomewagon.session.SessionStore;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.Location;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
@@ -56,8 +58,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Gate, Host {
     /** Bots can't log in to an online-mode server. Only something that controls the server's launch can set this. */
     private static final String TESTING_FLAG = "welcomewagon.allowOfflineForTesting";
-    private static final String PERMISSION = "welcomewagon.signin";
-    /** How often sessions are checked against the whitelist and ban list, in ticks. Catches bans, which fire no event. */
+    private static final String PERMISSION = SessionAccess.PERMISSION;
+    /**
+     * How often sessions are checked against the whitelist, the ban list and the sign-in permission, in ticks. Catches
+     * bans and permission changes, which fire no Bukkit event.
+     */
     private static final long RECHECK_TICKS = 20L * 30;
 
     private SignInLinks links;
@@ -208,10 +213,7 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
 
     /** {@link #mayHaveSession}, waited for. On the server thread it's asked directly, never waited on. */
     private boolean stillAllowed(UUID uuid) throws Exception {
-        if (Bukkit.isPrimaryThread()) {
-            OfflinePlayer p = Bukkit.getOfflinePlayer(uuid);
-            return allowed(Part.SIGNIN) && p.isWhitelisted() && !p.isBanned();
-        }
+        if (Bukkit.isPrimaryThread()) return allowed(Part.SIGNIN) && SessionAccess.mayKeep(facts, uuid);
         return mayHaveSession(uuid).get(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
@@ -376,11 +378,38 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
 
     @Override
     public CompletableFuture<Boolean> mayHaveSession(UUID uuid) {
-        return onServerThread(() -> {
-            OfflinePlayer p = Bukkit.getOfflinePlayer(uuid);
-            return allowed(Part.SIGNIN) && p.isWhitelisted() && !p.isBanned();
-        });
+        return onServerThread(() -> allowed(Part.SIGNIN) && SessionAccess.mayKeep(facts, uuid));
     }
+
+    /**
+     * What Bukkit says about a player, read on the server thread. The sign-in permission is read from the online player,
+     * which is what LuckPerms and other permission plugins answer through; offline it's {@link SessionAccess.Permission#UNKNOWN}.
+     */
+    private final SessionAccess.Facts facts = new SessionAccess.Facts() {
+        @Override public boolean whitelistOn() { return whitelistOn; }
+        @Override public boolean whitelisted(UUID uuid) { return Bukkit.getOfflinePlayer(uuid).isWhitelisted(); }
+        @Override public boolean banned(UUID uuid) { return Bukkit.getOfflinePlayer(uuid).isBanned(); }
+        @Override public SessionAccess.Permission signIn(UUID uuid) {
+            Player p = Bukkit.getPlayer(uuid);
+            if (p == null) return SessionAccess.Permission.UNKNOWN;
+            return p.hasPermission(PERMISSION) ? SessionAccess.Permission.HELD : SessionAccess.Permission.NOT_HELD;
+        }
+    };
+
+    /** Ends a player's sessions if they may no longer have one. For the moments their permission can be read: join and quit. */
+    private void checkSessionsOf(Player player) {
+        if (sessions == null || SessionAccess.mayKeep(facts, player.getUniqueId())) return;
+        try {
+            int n = sessions.signOutEverywhere(player.getUniqueId());
+            if (n > 0) getLogger().info("Ended " + n + " browser session(s) for a player without " + PERMISSION + ".");
+        } catch (IOException e) {
+            getLogger().log(Level.WARNING, "Couldn't end the browser sessions of a player without " + PERMISSION, e);
+        }
+    }
+
+    /** LuckPerms has the player's permissions in place by the time they join. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onJoinCheckSessions(PlayerJoinEvent e) { checkSessionsOf(e.getPlayer()); }
 
     private <T> CompletableFuture<T> onServerThread(java.util.concurrent.Callable<T> work) {
         CompletableFuture<T> f = new CompletableFuture<>();
@@ -451,18 +480,20 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
     public void onOpen(InventoryOpenEvent e) { if (e.getPlayer() instanceof Player p) activity.saw(p.getUniqueId()); }
 
     @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent e) { activity.left(e.getPlayer().getUniqueId()); }
+    public void onQuit(PlayerQuitEvent e) {
+        activity.left(e.getPlayer().getUniqueId());
+        // The last moment the permission can be read until they're back, so a change made while they played isn't missed.
+        checkSessionsOf(e.getPlayer());
+    }
 
     /**
-     * Ends sessions for anyone no longer whitelisted or now banned, extends those of players who are playing, and
-     * clears out expired ones.
+     * Ends sessions for anyone no longer whitelisted, now banned or (while online) without the sign-in permission,
+     * extends those of players who are playing, and clears out expired ones.
      */
     private void recheckSessions() {
         try {
-            sessions.signOutWhere(uuid -> {
-                OfflinePlayer p = Bukkit.getOfflinePlayer(uuid);
-                return !whitelistOn || !p.isWhitelisted() || p.isBanned();
-            });
+            int ended = SessionAccess.endRefused(sessions, facts);
+            if (ended > 0 && whitelistOn) getLogger().info("Ended " + ended + " browser session(s) whose player may no longer have one.");
             if (allowed(Part.SIGNIN)) {
                 int n = sessions.extendActive(uuid -> Bukkit.getPlayer(uuid) != null && activity.active(uuid),
                         setup.settings().sessionLifetime());
