@@ -20,6 +20,8 @@ val paperApi = "io.papermc.paper:paper-api:26.1.2.build.74-stable"
 
 dependencies {
     compileOnly(paperApi)
+    // LuckPerms is optional at run time. Only LuckPermsReader touches it, and only when LuckPerms is installed.
+    compileOnly("net.luckperms:api:5.5")
     implementation("com.github.ExtantApe:Signalbox:v0.3.0")
 
     testImplementation(paperApi)
