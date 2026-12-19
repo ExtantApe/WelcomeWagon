@@ -9,6 +9,11 @@ dependencies:
     Multiverse-Core:
       load: BEFORE
       required: false
+    # Optional: when LuckPerms is installed it loads first, so WelcomeWagon can ask it whether a player who is offline still
+    # holds welcomewagon.signin. Without it, visits from offline players are refused.
+    LuckPerms:
+      load: BEFORE
+      required: false
 # /login and /welcomewagon are registered with Brigadier in onEnable. paper-plugin.yml has no commands section.
 permissions:
   welcomewagon.signin:

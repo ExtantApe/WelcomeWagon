@@ -7,9 +7,11 @@ import java.util.UUID;
  * Whether a player may keep a browser session: the whitelist is on, they're on it, they aren't banned, and they haven't
  * lost {@code welcomewagon.signin} (K1165). Anything that can't be answered refuses.
  *
- * <p>The permission can only be read while the player is online, since WelcomeWagon uses no permission plugin's API.
- * For an offline player the whitelist and bans decide, as before, and the permission is checked the moment they're
- * back: on joining, on leaving, at the 30-second check and whenever the browser uses the session.
+ * <p>Bukkit can only read the permission while the player is online. For an offline player the answer comes from
+ * LuckPerms' API through {@link OfflinePermissions} (K1222), asked again at the 30-second check and on every browser
+ * visit. Where nothing can be asked (LuckPerms isn't installed, or didn't answer) the answer is UNKNOWN: a session is
+ * kept, since the whitelist and bans still decide, but {@link #mayVisit a visit} is refused. There is no setting that
+ * lets a visit through without an answer. The permission is also checked the moment a player joins or leaves.
  */
 public final class SessionAccess {
     public static final String PERMISSION = "welcomewagon.signin";
@@ -20,7 +22,7 @@ public final class SessionAccess {
     public enum Permission {
         HELD,
         NOT_HELD,
-        /** The player is offline, so the server can't read it. */
+        /** The player is offline and nothing could say, so it can't be read. */
         UNKNOWN
     }
 
@@ -38,6 +40,20 @@ public final class SessionAccess {
             if (!facts.whitelistOn() || !facts.whitelisted(uuid) || facts.banned(uuid)) return false;
             Permission p = facts.signIn(uuid);
             return p == Permission.HELD || p == Permission.UNKNOWN;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Whether a browser visit may go ahead. Stricter than {@link #mayKeep}: the permission has to be positively held,
+     * so an offline player nothing could be asked about is refused (the session file stays).
+     */
+    public static boolean mayVisit(Facts facts, UUID uuid) {
+        try {
+            if (!facts.whitelistOn() || !facts.whitelisted(uuid) || facts.banned(uuid)) return false;
+            Permission p = facts.signIn(uuid);
+            return p == Permission.HELD;
         } catch (RuntimeException e) {
             return false;
         }

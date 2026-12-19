@@ -6,12 +6,14 @@
 | --- | --- |
 | A player who still holds `welcomewagon.signin` keeps using their session | `SessionAccessTest.aPlayerWhoStillHoldsThePermissionKeepsTheirSession`, `LandingServerTest.aPlayerWhoStillMayHaveASessionKeepsUsingIt`; bot check |
 | Losing it ends every session of that player, files included, and nobody else's | `losingThePermissionEndsEveryOneOfThatPlayersSessionsAndNobodyElses`, `aPlayerWhoLosesTheRightIsRefusedOnTheNextVisitAndTheSessionFileEnds`, `aPlayerWhoLosesTheRightCantOpenTheMapEither`; bot checks (next visit, 30-second check) |
-| Taken away while offline: ended once it can be read (join) | `aPlayerOfflineWhenThePermissionGoesLosesTheSessionAtTheFirstCheckOnceItCanBeRead`; bot check (Robin joins) |
+| Taken away while offline: ended within a check, without joining (K1222) | `anOfflinePlayerWhoLosesThePermissionLosesTheirSessionsAtTheNextCheck`, `aVisitIsAllowedOnlyOnAFreshYes`; bot checks (Robin never joins; a visit is refused at once) |
+| No LuckPerms, or it fails, or the answer is stale: the visit is refused, the file stays, a ban still ends it (K1222) | `withoutLuckPermsNothingCanBeAskedAndAnOfflineVisitIsRefused`, `luckPermsFailingIsNoAnswerAndNeverAYes`, `anAnswerGoesStaleAndThenCountsAsNoAnswer`, `aBanStillEndsTheSessionWhateverLuckPermsSays` |
+| Operators hold the permission by default, offline too | `anAnswerOfNoOpinionMeansTheDefault_whichIsOpOnly` |
 | A restart doesn't keep a refused session alive | `sessionsSurviveARestartButARefusedPlayersDoNot`, `afterARestartARefusedPlayersSessionIsEndedOnFirstUse` |
 | Fails closed: a check that throws, gives null, or doesn't answer refuses | `aPermissionCheckThatFailsRefusesAndEndsTheSession`, `noAnswerAtAllIsARefusal`, `aWhitelistOrBanCheckThatFailsAlsoRefuses`, `whenTheServerCantAnswerTheSessionIsRefusedButNotEnded` |
 | No names, uuids, cookies or session refs in the log | `refusingASessionLogsNoNameUuidOrCookie`; bot check on the server log |
 
-**Gaps:** the plugin's Bukkit wiring (join, quit, the 30-second timer, `hasPermission`) has no unit test, since the repo has no Bukkit mock; the bot checks cover it but haven't been run yet. A permission taken away from an offline player who never rejoins is not caught until the session expires; closing it needs LuckPerms' API (open question).
+**Gaps:** the plugin's Bukkit wiring (join, quit, the 30-second timer, `hasPermission`) has no unit test, since the repo has no Bukkit mock; the bot checks cover it but haven't been run yet. Closed by K1222: an offline player's permission is read through LuckPerms' API. The Bukkit wiring around it (the timer, the visit path) is covered by the bot checks, which passed on 26.1.2, 26.2 and 26.3, but not by unit tests. The LuckPerms-missing path is covered only by unit tests; no bot server was run without LuckPerms.
 
 ## 2026-11-24, for 0.7.0 (boxed welcome layout and the banner)
 

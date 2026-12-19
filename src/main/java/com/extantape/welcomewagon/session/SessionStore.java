@@ -142,6 +142,17 @@ public final class SessionStore {
         return ended;
     }
 
+    /** The players who have a live session. */
+    public synchronized java.util.Set<UUID> players() throws IOException {
+        java.util.Set<UUID> out = new java.util.HashSet<>();
+        long now = nowSeconds();
+        for (Path f : files()) {
+            Optional<Session> s = read(f);
+            if (s.isPresent() && s.get().live(now)) out.add(s.get().uuid());
+        }
+        return out;
+    }
+
     /** Deletes expired and unreadable session files. Returns how many went. */
     public synchronized int sweep() throws IOException {
         int gone = 0;

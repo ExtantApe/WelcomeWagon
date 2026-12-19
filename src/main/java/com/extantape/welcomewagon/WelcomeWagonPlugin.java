@@ -15,6 +15,8 @@ import java.util.Optional;
 import com.extantape.welcomewagon.invite.Invite;
 import com.extantape.welcomewagon.invite.InviteStore;
 import com.extantape.welcomewagon.session.ActivityTracker;
+import com.extantape.welcomewagon.session.LuckPermsReader;
+import com.extantape.welcomewagon.session.OfflinePermissions;
 import com.extantape.welcomewagon.session.SessionAccess;
 import com.extantape.welcomewagon.session.SessionStore;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -65,6 +67,8 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
      */
     private static final long RECHECK_TICKS = 20L * 30;
 
+    /** LuckPerms' answers for players who are offline (K1222). No reader when LuckPerms isn't installed. */
+    private OfflinePermissions offline = new OfflinePermissions(null, System::currentTimeMillis, Runnable::run, uuid -> false);
     private SignInLinks links;
     private InviteStore invites;
     private SessionStore sessions;
@@ -96,6 +100,11 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
         try { once.clearAll(); } catch (IOException e) { getLogger().log(Level.WARNING, "Couldn't clear old once-files", e); }
         commands = new WelcomeWagonCommands(this, getLogger());
         whitelistOn = Bukkit.hasWhitelist();
+        offline = new OfflinePermissions(luckPermsReader(), System::currentTimeMillis,
+                r -> { if (Bukkit.isPrimaryThread()) r.run(); else Bukkit.getScheduler().runTask(this, r); },
+                uuid -> Bukkit.getOfflinePlayer(uuid).isOp());
+        if (!offline.available()) getLogger().warning("LuckPerms isn't installed, so browser visits from players who are offline are refused: "
+                + PERMISSION + " can only be read for online players.");
         getServer().getPluginManager().registerEvents(this, this);
         lobby = new com.extantape.welcomewagon.lobby.Lobby(this);
         getServer().getPluginManager().registerEvents(lobby, this);
@@ -205,6 +214,7 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
         List<String> problems = new ArrayList<>();
         for (SafeSetup.Problem p : r.problems()) problems.add(p.line());
         if (!whitelistOn) problems.add("The server's whitelist is off, so anyone could join and sign in. Fix: turn it on with /whitelist on.");
+        if (!offline.available()) problems.add("LuckPerms isn't installed, so a player who is offline can't be checked for welcomewagon.signin and their browser visits are refused. Fix: install LuckPerms.");
         String lobbyProblem = lobby == null ? null : lobby.problem();
         if (lobbyProblem != null) problems.add(lobbyProblem);
         return new Status(lobby != null && lobby.location() != null, landing != null, redemptionOpen(), landing != null && allowed(Part.SIGNIN), whitelistOn,
@@ -213,7 +223,7 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
 
     /** {@link #mayHaveSession}, waited for. On the server thread it's asked directly, never waited on. */
     private boolean stillAllowed(UUID uuid) throws Exception {
-        if (Bukkit.isPrimaryThread()) return allowed(Part.SIGNIN) && SessionAccess.mayKeep(facts, uuid);
+        if (Bukkit.isPrimaryThread()) return allowed(Part.SIGNIN) && SessionAccess.mayVisit(facts, uuid);
         return mayHaveSession(uuid).get(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
@@ -378,12 +388,24 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
 
     @Override
     public CompletableFuture<Boolean> mayHaveSession(UUID uuid) {
-        return onServerThread(() -> allowed(Part.SIGNIN) && SessionAccess.mayKeep(facts, uuid));
+        // Online, Bukkit answers. Offline, ask LuckPerms now rather than trust an old answer (K1222). When nothing can be
+        // asked, or LuckPerms doesn't answer, the future fails: the page refuses the visit and keeps the session file.
+        return onServerThread(() -> {
+            if (!allowed(Part.SIGNIN)) return CompletableFuture.completedFuture(false);
+            if (Bukkit.getPlayer(uuid) != null) return CompletableFuture.completedFuture(SessionAccess.mayVisit(facts, uuid));
+            return offline.refresh(uuid).handle((p, err) -> err).thenCompose(err -> onServerThread(() -> {
+                if (err == null) return SessionAccess.mayVisit(facts, uuid);
+                // No answer from LuckPerms. The whitelist and bans can still say no for certain; otherwise there's no answer.
+                if (!SessionAccess.mayKeep(facts, uuid)) return false;
+                throw new IllegalStateException("The sign-in permission couldn't be read for an offline player");
+            }));
+        }).thenCompose(f -> f);
     }
 
     /**
      * What Bukkit says about a player, read on the server thread. The sign-in permission is read from the online player,
-     * which is what LuckPerms and other permission plugins answer through; offline it's {@link SessionAccess.Permission#UNKNOWN}.
+     * which is what LuckPerms and other permission plugins answer through. Offline it's the last answer LuckPerms gave
+     * through its API ({@link OfflinePermissions}), or {@link SessionAccess.Permission#UNKNOWN} when there isn't a fresh one.
      */
     private final SessionAccess.Facts facts = new SessionAccess.Facts() {
         @Override public boolean whitelistOn() { return whitelistOn; }
@@ -391,10 +413,22 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
         @Override public boolean banned(UUID uuid) { return Bukkit.getOfflinePlayer(uuid).isBanned(); }
         @Override public SessionAccess.Permission signIn(UUID uuid) {
             Player p = Bukkit.getPlayer(uuid);
-            if (p == null) return SessionAccess.Permission.UNKNOWN;
+            if (p == null) return offline.last(uuid);
             return p.hasPermission(PERMISSION) ? SessionAccess.Permission.HELD : SessionAccess.Permission.NOT_HELD;
         }
     };
+
+    /** A reader for LuckPerms' API, or null when it isn't installed or can't be reached. */
+    private OfflinePermissions.Reader luckPermsReader() {
+        if (Bukkit.getPluginManager().getPlugin("LuckPerms") == null) return null;
+        try {
+            var lp = Bukkit.getServicesManager().load(net.luckperms.api.LuckPerms.class);
+            return lp == null ? null : new LuckPermsReader(lp);
+        } catch (NoClassDefFoundError | RuntimeException e) {
+            getLogger().log(Level.WARNING, "LuckPerms is installed but its API couldn't be reached.", e);
+            return null;
+        }
+    }
 
     /** Ends a player's sessions if they may no longer have one. For the moments their permission can be read: join and quit. */
     private void checkSessionsOf(Player player) {
@@ -409,7 +443,10 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
 
     /** LuckPerms has the player's permissions in place by the time they join. */
     @EventHandler(priority = EventPriority.MONITOR)
-    public void onJoinCheckSessions(PlayerJoinEvent e) { checkSessionsOf(e.getPlayer()); }
+    public void onJoinCheckSessions(PlayerJoinEvent e) {
+        offline.forget(e.getPlayer().getUniqueId());
+        checkSessionsOf(e.getPlayer());
+    }
 
     private <T> CompletableFuture<T> onServerThread(java.util.concurrent.Callable<T> work) {
         CompletableFuture<T> f = new CompletableFuture<>();
@@ -491,6 +528,28 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
      * extends those of players who are playing, and clears out expired ones.
      */
     private void recheckSessions() {
+        // Offline players' permission is asked of LuckPerms first, so a change made while they're away is caught within a
+        // check or two (K1222). An answer that doesn't come leaves that player's session alone this round.
+        java.util.Set<UUID> away = new java.util.HashSet<>();
+        try {
+            if (offline.available()) for (UUID u : sessions.players()) if (Bukkit.getPlayer(u) == null) away.add(u);
+        } catch (IOException e) {
+            getLogger().log(Level.WARNING, "Couldn't read browser sessions", e);
+            return;
+        }
+        if (away.isEmpty()) { recheckNow(); return; }
+        if (!rechecking.compareAndSet(false, true)) return;
+        CompletableFuture.allOf(away.stream().map(u -> offline.refresh(u).exceptionally(err -> null)).toArray(CompletableFuture[]::new))
+                .orTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .whenComplete((v, err) -> {
+                    try { Bukkit.getScheduler().runTask(this, () -> { try { recheckNow(); } finally { rechecking.set(false); } }); }
+                    catch (RuntimeException e) { rechecking.set(false); } // shutting down
+                });
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean rechecking = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private void recheckNow() {
         try {
             int ended = SessionAccess.endRefused(sessions, facts);
             if (ended > 0 && whitelistOn) getLogger().info("Ended " + ended + " browser session(s) whose player may no longer have one.");

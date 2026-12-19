@@ -33,7 +33,7 @@ Invites, a landing page and browser sign-in for whitelisted Paper servers. A pla
 - A session lasts 1 day by default, 30 at most. Signing in again gives a new cookie (HttpOnly, Secure, SameSite=Strict).
 - While the player is actually playing, the session is kept open a day at a time, at most 7 days in a row. Playing means moving to a different block or interacting with the world in the last 5 minutes; turning on the spot doesn't count.
 - Taking a player off the whitelist ends their sessions before the command finishes. Turning the whitelist off ends everyone's. Bans are caught within 30 seconds.
-- Taking `welcomewagon.signin` away ends their sessions too: at once if the page is used, otherwise within 30 seconds. The permission can only be read while the player is online, so if it's taken away while they're offline, their sessions end when they next join.
+- Taking `welcomewagon.signin` away ends their sessions too: at once if the page is used, otherwise within 30 seconds. If it's taken away while they're offline, LuckPerms is asked: their sessions end within about 30 seconds without them joining, and a visit asks again at once. That needs LuckPerms. Without it, a visit from an offline player is refused, and `/welcomewagon status` says so.
 - Each session is a file, `plugins/WelcomeWagon/sessions/<sha256 of the cookie>.json`, holding the uuid, name, expiry and sign-in time. Other programs on the machine, like Leaf Juice, check a session by reading that file. The cookie itself is never stored.
 
 **The lobby.** Where arriving players start, with or without Multiverse or Waystation. It's off until you name a world.
