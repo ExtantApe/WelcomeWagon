@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-20)
 
 - **Losing `welcomewagon.signin` ends a player's browser sessions (K1165).** Before, it only stopped `/login`, and a session already made kept working, for up to 30 days, in WelcomeWagon and in every program that reads the session files. The permission is checked whenever the page uses a session, at the 30-second check, and when the player joins or leaves. A clear no deletes the session file and drops the cookie. If the server doesn't answer in time, the page refuses that visit but keeps the file, so a lag spike signs nobody out. Whitelist and bans are now also checked on every use of a session, not only every 30 seconds.
 - **Offline players are checked through LuckPerms (K1222).** When LuckPerms is installed, WelcomeWagon asks its API whether a player who is offline still holds `welcomewagon.signin`, at every 30-second check and on every visit to the page. Taken away while the player is away, their sessions end within about 30 seconds, without them joining. A player nothing says about falls back to the permission's default, so operators still count as holding it. LuckPerms is optional and loads first when present.
