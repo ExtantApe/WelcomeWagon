@@ -596,7 +596,7 @@ public final class WelcomeWagonPlugin extends JavaPlugin implements Listener, Ga
             return;
         }
         if (sessions == null || !allowed(Part.SIGNIN)) {
-            refuse(player, "Sign-in is off on this server. Whoever runs it can see why in the console.");
+            refuse(player, "Sign-in is off on this server.");
             return;
         }
         if (!player.isWhitelisted()) {
