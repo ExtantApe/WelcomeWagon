@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Shorter `/login` refusal when sign-in is off, now one chat line. Unit tests pass; the bot suite wasn't run and nothing was seen in a real game client.
+- Shorter wording on the signed-in welcome page (join steps and map card), matching the brand design. Not seen in a browser.
 
 ## 0.8.0 (2026-12-20)
 

@@ -190,8 +190,8 @@ public final class Html {
         if (!p.playAddress().isEmpty()) {
             b.append("<section aria-labelledby=\"j\"><h2 id=\"j\">Join the server</h2>")
              .append("<p class=\"note\">Java Edition only. Bedrock can't join this server.</p>")
-             .append("<ol class=\"num\" role=\"list\"><li>In Minecraft, choose <strong>Multiplayer</strong>, then <strong>Add Server</strong>.</li>")
-             .append("<li>Paste this address into the <strong>Server Address</strong> box:")
+             .append("<ol class=\"num\" role=\"list\"><li>Choose <strong>Multiplayer</strong>, then <strong>Add Server</strong>.</li>")
+             .append("<li>Paste into <strong>Server Address</strong>:")
              .append("<div class=\"addr\"><code id=\"addr\">").append(esc(p.playAddress())).append("</code>")
              .append("<button id=\"copy\" type=\"button\" aria-label=\"Copy server address\" hidden>Copy</button></div></li></ol></section>");
         }
@@ -207,7 +207,7 @@ public final class Html {
             }
             if (map) {
                 b.append("<section aria-labelledby=\"m\"><h2 id=\"m\">The map</h2>")
-                 .append("<p>See the worlds you can enter and the players you're allowed to see. Opening it signs this browser in for you.</p>")
+                 .append("<p>Shows your worlds and allowed players. Opening it signs in this browser.</p>")
                  .append("<form method=\"post\" action=\"").append(p.base()).append("/map\"><input type=\"hidden\" name=\"csrf\" value=\"").append(esc(csrf))
                  .append("\"><button type=\"submit\">Open the map</button></form></section>");
             }
